@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CodeReview Bot 鈥?Dashboard</title>
+  <style>
+    :root { --bg: #0d1117; --surface: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --green: #3fb950; --yellow: #d29922; --red: #f85149; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+    nav { background: var(--surface); border-bottom: 1px solid var(--border); padding: 16px 24px; display: flex; align-items: center; gap: 12px; }
+    nav .logo { font-size: 20px; }
+    nav h1 { font-size: 16px; font-weight: 600; }
+    .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+
+    /* Stats */
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 32px; }
+    .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 20px; }
+    .stat-card .label { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+    .stat-card .value { font-size: 32px; font-weight: 700; }
+
+    /* Table */
+    .reviews-table { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; }
+    th { background: #1c2128; color: var(--muted); font-size: 12px; text-align: left; padding: 12px 16px; font-weight: 600; letter-spacing: .5px; }
+    td { padding: 14px 16px; border-top: 1px solid var(--border); vertical-align: top; }
+    tr:hover td { background: #1c2128; }
+    .repo { font-weight: 600; color: var(--accent); font-size: 14px; }
+    .pr-title { font-size: 13px; color: var(--muted); margin-top: 2px; }
+    .score { font-size: 20px; font-weight: 700; }
+    .score.good { color: var(--green); }
+    .score.warn { color: var(--yellow); }
+    .score.bad { color: var(--red); }
+    .time { font-size: 12px; color: var(--muted); }
+    .empty { text-align: center; padding: 60px; color: var(--muted); }
+    .empty p { margin-top: 8px; font-size: 14px; }
+
+    /* Manual trigger */
+    .manual-section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 24px; }
+    .manual-section h3 { margin-bottom: 12px; font-size: 14px; }
+    .manual-section .row { display: flex; gap: 12px; margin-bottom: 12px; }
+    .manual-section input { flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; color: var(--text); font-size: 14px; }
+    .manual-section input:focus { outline: none; border-color: var(--accent); }
+    .manual-section button { background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 8px 20px; font-size: 14px; cursor: pointer; }
+    .manual-section button:hover { opacity: .85; }
+    .msg { margin-top: 10px; font-size: 13px; padding: 8px 12px; border-radius: 6px; display: none; }
+    .msg.success { background: rgba(63,185,80,.1); color: var(--green); display: block; }
+    .msg.error { background: rgba(248,81,73,.1); color: var(--red); display: block; }
+  </style>
+</head>
+<body>
+  <nav>
+    <span class="logo">馃</span>
+    <h1>CodeReview Bot</h1>
+    <span style="margin-left:auto;color:var(--muted);font-size:13px">Dashboard</span>
+  </nav>
+
+  <div class="container">
+    <!-- Stats -->
+    <div class="stats">
+      <div class="stat-card">
+        <div class="label">鎬诲鏌ユ鏁?/div>
+        <div class="value" id="totalReviews">鈥?/div>
+      </div>
+      <div class="stat-card">
+        <div class="label">骞冲潎璇勫垎</div>
+        <div class="value" id="avgScore">鈥?/div>
+      </div>
+      <div class="stat-card">
+        <div class="label">瀹℃煡浠撳簱鏁?/div>
+        <div class="value" id="repoCount">鈥?/div>
+      </div>
+    </div>
+
+    <!-- Manual trigger -->
+    <div class="manual-section">
+      <h3>馃敡 鎵嬪姩瑙﹀彂瀹℃煡</h3>
+      <div class="row">
+        <input type="text" id="repoInput" placeholder="浠撳簱鍚?(owner/repo)">
+        <input type="number" id="prInput" placeholder="PR 缂栧彿">
+        <button onclick="triggerReview()">瀹℃煡</button>
+      </div>
+      <div class="msg" id="msgBox"></div>
+    </div>
+
+    <!-- Reviews table -->
+    <div class="reviews-table">
+      <table>
+        <thead>
+          <tr>
+            <th>浠撳簱</th>
+            <th>PR</th>
+            <th>鍙戣捣浜?/th>
+            <th>璇勫垎</th>
+            <th>鏃堕棿</th>
+          </tr>
+        </thead>
+        <tbody id="reviewsBody">
+          <tr><td colspan="5" class="empty">鈴?鍔犺浇涓€?/td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const API = "http://localhost:8000";
+
+    async function load() {
+      try {
+        const [stats, reviews] = await Promise.all([
+          fetch(`${API}/api/stats`).then(r => r.json()),
+          fetch(`${API}/api/reviews`).then(r => r.json()),
+        ]);
+        document.getElementById("totalReviews").textContent = stats.total_reviews || 0;
+        document.getElementById("avgScore").textContent = (stats.avg_score || 0) + "/100";
+        document.getElementById("repoCount").textContent = stats.by_repo?.length || 0;
+
+        const tbody = document.getElementById("reviewsBody");
+        if (!reviews.reviews || reviews.reviews.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="empty">鏆傛棤瀹℃煡璁板綍<br><p>閰嶇疆 Webhook 鎴栨墜鍔ㄨЕ鍙?/p></td></tr>';
+          return;
+        }
+        tbody.innerHTML = reviews.reviews.map(r => {
+          const s = r.score;
+          const cls = s >= 70 ? "good" : s >= 40 ? "warn" : "bad";
+          const t = new Date(r.reviewed_at).toLocaleString("zh-CN", {timeZone: "Asia/Shanghai"});
+          return `<tr>
+            <td><div class="repo">${r.repo}</div></td>
+            <td>#${r.pr_number}</td>
+            <td>@${r.sender}</td>
+            <td><span class="score ${cls}">${s}</span></td>
+            <td class="time">${t}</td>
+          </tr>`;
+        }).join("");
+      } catch (e) {
+        document.getElementById("reviewsBody").innerHTML =
+          '<tr><td colspan="5" class="empty">鈿狅笍 鏃犳硶杩炴帴鍚庣鏈嶅姟<br><p>璇风‘淇?CodeReview Bot 鍚庣姝ｅ湪杩愯 (start.bat)</p></td></tr>';
+      }
+    }
+
+    async function triggerReview() {
+      const repo = document.getElementById("repoInput").value.trim();
+      const pr = document.getElementById("prInput").value.trim();
+      const msg = document.getElementById("msgBox");
+      if (!repo || !pr) { msg.className = "msg error"; msg.textContent = "璇峰～鍐欎粨搴撳悕鍜?PR 缂栧彿"; return; }
+      msg.className = "msg"; msg.textContent = "鈴?瀹℃煡涓€?;
+      try {
+        const r = await fetch(`${API}/api/review/manual`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({repo, pr_number: Number(pr)}),
+        });
+        const data = await r.json();
+        msg.className = data.score !== undefined ? "msg success" : "msg error";
+        msg.textContent = data.score !== undefined
+          ? `鉁?瀹℃煡瀹屾垚锛佽瘎鍒? ${data.score}/100`
+          : `鉂?澶辫触: ${JSON.stringify(data)}`;
+        load();
+      } catch (e) {
+        msg.className = "msg error"; msg.textContent = "鉂?璇锋眰澶辫触锛岃妫€鏌ュ悗绔湇鍔℃槸鍚﹁繍琛?;
+      }
+    }
+
+    load();
+    setInterval(load, 30000);
+  </script>
+</body>
+</html>
